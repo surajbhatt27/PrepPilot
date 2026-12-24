@@ -1,7 +1,7 @@
 export interface User{
     id: string;
     email: string;
-    createdAt: string;
+    createdAt: Date;
 }
 
 export interface UserProfile {
@@ -74,6 +74,27 @@ export interface PrepPlan {
     overview: PlanOverview;
     weeklySchedule: DaySchedule[];
     strategy: string;
+    version: number;
+    createdAt: string;
+}
+
+/** Shape returned by GET /api/roadmap/current. */
+export interface CurrentPlanResponse {
+    id: string;
+    userId: string;
+    roadmapJson: {
+        overview: PlanOverview;
+        weeklySchedule: DaySchedule[];
+        strategy: string;
+    };
+    roadmapText: string;
+    version: number;
+    createdAt: string;
+}
+
+/** Shape returned by POST /api/roadmap/generate. */
+export interface GeneratePlanResponse {
+    id: string;
     version: number;
     createdAt: string;
 }

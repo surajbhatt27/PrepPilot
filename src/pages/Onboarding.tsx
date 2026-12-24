@@ -5,6 +5,7 @@ import { Select } from "../components/ui/Select";
 import { useState } from "react";
 import { Textarea } from "../components/ui/Textarea";
 import { Button } from "../components/ui/Button";
+import { Spinner } from "../components/ui/Spinner";
 import { ArrowRight, Loader2 } from "lucide-react";
 import type { UserProfile } from "../types";
 import { useNavigate } from "react-router-dom";
@@ -56,7 +57,7 @@ const learningOptions = [
 ];
 
 export default function Onboarding() {
-    const {user, saveProfile, generatePlan} = useAuth();
+    const {user, isLoading, saveProfile, generatePlan} = useAuth();
     const [formData, setFormData] = useState({
         targetRole: "sde_intern",
         codingLevel: "beginner",
@@ -67,7 +68,7 @@ export default function Onboarding() {
         learningStyle: "balanced",
     });
     const [isGenerating, setIsGenerating] = useState(false)
-    const [, setError] = useState("")
+    const [error, setError] = useState<string | null>(null)
     const navigate = useNavigate()
 
     function updateForm(field: string, value: string) {
@@ -77,6 +78,7 @@ export default function Onboarding() {
 
     async function handleQuestionnaire(e: React.SubmitEvent) {
         e.preventDefault()
+        setError(null)
 
         const profile: Omit<UserProfile, "userId"> = {
             targetRole: formData.targetRole as UserProfile["targetRole"],
@@ -111,13 +113,25 @@ export default function Onboarding() {
             }
     }
 
+    // Wait for the session to resolve before redirecting, otherwise a
+    // signed-in user who refreshes /onboarding gets sent to the sign-in page.
+    if(isLoading) {
+        return <Spinner label="Loading..." className="min-h-screen pt-24" />;
+    }
+
     if(!user) {
         return <RedirectToSignIn />;
     }
     return (
         <SignedIn>
             <div className="min-h-screen pt-24 pb-12 px-6">
-                <div className="max-w-xl mx-auto"> 
+                <div className="max-w-xl mx-auto">
+                    {error && (
+                        <div className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+                            {error}
+                        </div>
+                    )}
+
                     {/* progress Indicator */}
 
                     {/* Step 1: Quetionnaire */}
@@ -166,7 +180,7 @@ export default function Onboarding() {
                             />
                             <Select 
                                 id="learningStyle" 
-                                label="session Length" 
+                                label="Learning style"
                                 options={learningOptions}
                                 value={formData.learningStyle}
                                 onChange={(e) => updateForm('learningStyle', e.target.value) }
@@ -177,7 +191,7 @@ export default function Onboarding() {
                                 label="Weak topics"
                                 value={formData.weakTopics}
                                 onChange={(e) => updateForm("weakTopics", e.target.value)}
-                                placeholder="Describe Describe your weak topics"
+                                placeholder="Describe your weak topics"
                                 rows={3}
                             />
 

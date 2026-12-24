@@ -11,13 +11,29 @@ import {
 } from "lucide-react";
 import { Card } from "../components/ui/Card";
 import { PlanDisplay } from "../components/plan/PlanDisplay";
+import { Spinner } from "../components/ui/Spinner";
 import { useState } from "react";
 
 export default function Profile() {
     const { user, isLoading, roadmap, generatePlan } = useAuth();
     const [isRegenerating, setIsRegenerating] = useState(false);
+    const [regenerateError, setRegenerateError] = useState<string | null>(
+        null,
+    );
 
-    if (!user && !isLoading) {
+    // Wait for the session to resolve before deciding where to send the user.
+    // Without this, a signed-in user refreshing /profile is redirected to
+    // /onboarding and then bounced to the sign-in page.
+    if (isLoading) {
+        return (
+            <Spinner
+                label="Loading your roadmap..."
+                className="min-h-screen pt-24"
+            />
+        );
+    }
+
+    if (!user) {
         return <Navigate to="/auth/sign-in" replace />;
     }
 
@@ -51,8 +67,18 @@ export default function Profile() {
                         className="gap-2"
                         onClick={async () => {
                             setIsRegenerating(true);
-                            await generatePlan();
-                            setIsRegenerating(false);
+                            setRegenerateError(null);
+                            try {
+                                await generatePlan();
+                            } catch (error) {
+                                setRegenerateError(
+                                    error instanceof Error
+                                        ? error.message
+                                        : "Failed to regenerate your plan. Please try again.",
+                                );
+                            } finally {
+                                setIsRegenerating(false);
+                            }
                         }}
                         disabled={isRegenerating}
                     >
@@ -64,6 +90,12 @@ export default function Profile() {
                         Regenerate Plan
                     </Button>
                 </div>
+
+                {regenerateError && (
+                    <div className="mb-8 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+                        {regenerateError}
+                    </div>
+                )}
 
                 <div className="grid md:grid-cols-4 gap-4 mb-8">
                     <Card variant="bordered" className="flex items-center gap-3">

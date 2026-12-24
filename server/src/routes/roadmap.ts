@@ -1,35 +1,40 @@
 import { Router, type Request, type Response } from "express";
 import { prisma } from '../lib/prisma';
 import { generatePrepPlan } from "../lib/ai";
+import { toUserProfile } from "../lib/profile";
+import { getUserId, requireAuth } from "../lib/auth";
+import { rateLimit } from "../lib/rate-limit";
 
 export const roadmapRouter = Router();
 
-roadmapRouter.post('/generate', async (req: Request, res: Response) => {
+// Each generation costs a paid AI call, so cap how often one account can
+// trigger it. Keyed by the verified user id.
+const generateLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: 20,
+    keyGenerator: (req) => req.auth?.user.id ?? req.ip ?? 'unknown',
+    message: 'You have reached the plan generation limit for this hour. Please try again later.',
+});
+
+roadmapRouter.post('/generate', requireAuth, generateLimiter, async (req: Request, res: Response) => {
     try {
-        const {userId} = req.body;
+        // The user id comes from the verified session, never from the body.
+        const userId = getUserId(req);
 
-        if(!userId) {
-            return res.status(400).json({error: "User ID is required"});
-        }
-
-        const profile = await prisma.user_profiles.findUnique({
+        const profileRow = await prisma.user_profiles.findUnique({
             where: {user_id: userId},
         })
 
-        if(!profile) {
+        if(!profileRow) {
             return res
                     .status(400)
                     .json({error: "User profile not found. Complete onboarding first."})
         }
 
-        // We need roadmap schema
-        const latestPlan = await prisma.prep_plans.findFirst({
-            where: {user_id: userId},
-            orderBy: {created_at: 'desc'},
-            select: {version: true},
-        })
+        // The DB row is snake_case; convert once, here, so the AI prompt always
+        // sees the profile the user actually filled in.
+        const profile = toUserProfile(profileRow);
 
-        const nextVersion = latestPlan ? latestPlan.version+1 : 1;
         let roadmapJson;
 
         try {
@@ -37,21 +42,36 @@ roadmapRouter.post('/generate', async (req: Request, res: Response) => {
         } catch (error) {
             console.error("AI generation failed:", error);
             return res.status(500).json({
-                error: "Failed to generte Preparation plan. Please try again.",
-                detail: error instanceof Error? error.message: "unknown error",
+                error: "Failed to generate Preparation plan. Please try again.",
             });
         }
 
         const roadmapText = JSON.stringify(roadmapJson, null, 2);
 
-        const newPlan = await prisma.prep_plans.create({
-            data: {
-                user_id: userId,
-                // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                roadmap_json: roadmapJson as any,
-                roadmap_text: roadmapText,
-                version: nextVersion,
-            }
+        // Pick the next version and insert in one transaction. The advisory
+        // lock serialises writes per user, so two parallel generate requests
+        // cannot both read the same latest version and store it twice.
+        const newPlan = await prisma.$transaction(async (tx) => {
+            // $executeRaw does not deserialize rows, so the void return type is fine.
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('prep_plans'), hashtext(${userId}))`;
+
+            const latestPlan = await tx.prep_plans.findFirst({
+                where: { user_id: userId },
+                orderBy: { version: 'desc' },
+                select: { version: true },
+            });
+
+            const nextVersion = latestPlan ? latestPlan.version + 1 : 1;
+
+            return tx.prep_plans.create({
+                data: {
+                    user_id: userId,
+                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                    roadmap_json: roadmapJson as any,
+                    roadmap_text: roadmapText,
+                    version: nextVersion,
+                },
+            });
         })
 
         res.json({
@@ -65,16 +85,14 @@ roadmapRouter.post('/generate', async (req: Request, res: Response) => {
     }
 })
 
-roadmapRouter.get("/current", async (req: Request, res: Response) => {
+roadmapRouter.get("/current", requireAuth, async (req: Request, res: Response) => {
     try {
-        const userId = req.query.userId as string;
-        if(!userId) {
-            return res.status(400).json({error: "User ID is required"});
-        }
+        // The user id comes from the verified session, never from the query string.
+        const userId = getUserId(req);
 
         const roadmap = await prisma.prep_plans.findFirst({
             where: {user_id: userId},
-            orderBy: {created_at: 'desc'},
+            orderBy: {version: 'desc'},
         })
 
         if(!roadmap) {
