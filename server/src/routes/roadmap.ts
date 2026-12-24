@@ -72,6 +72,10 @@ roadmapRouter.post('/generate', requireAuth, generateLimiter, async (req: Reques
                     version: nextVersion,
                 },
             });
+        }, {
+            // The AI call can take minutes. Neon may be asleep when the write
+            // starts, so allow more than the default 2s to open the transaction.
+            maxWait: 15_000,
         })
 
         res.json({

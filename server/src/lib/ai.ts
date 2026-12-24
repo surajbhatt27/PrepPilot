@@ -5,6 +5,51 @@ import { PrepPlan, Task, UserProfile } from "../../types";
 
 dotenv.config();
 
+/**
+ * Models tried in order when a call fails or times out. Free OpenRouter
+ * models are often busy or retired, so keep more than one. Override with
+ * OPEN_ROUTER_MODELS (comma separated), or set OPEN_ROUTER_MODEL to pick the
+ * first choice while keeping the defaults as fallback.
+ */
+const DEFAULT_MODELS = [
+    "recursive/flint-v1.1:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "openrouter/free",
+    "google/gemma-4-31b-it:free",
+];
+
+/**
+ * Per-model limit. The working free model took up to about 285s (4m45s) in
+ * live tests, so 6 minutes leaves roughly 75s of headroom for it to finish.
+ */
+const DEFAULT_REQUEST_TIMEOUT_MS = 6 * 60 * 1000;
+
+/** Limit for all models together. Also caps a running model's time left. */
+const DEFAULT_TOTAL_TIMEOUT_MS = 10 * 60 * 1000;
+
+function getModelsToTry(): string[] {
+    const list = process.env.OPEN_ROUTER_MODELS?.split(",")
+        .map((model) => model.trim())
+        .filter(Boolean);
+
+    if (list && list.length > 0) {
+        return list;
+    }
+
+    const preferred = process.env.OPEN_ROUTER_MODEL?.trim();
+
+    if (preferred) {
+        return [preferred, ...DEFAULT_MODELS.filter((model) => model !== preferred)];
+    }
+
+    return DEFAULT_MODELS;
+}
+
+function getTimeoutMs(envName: string, fallback: number): number {
+    const value = Number(process.env[envName]);
+    return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 export async function generatePrepPlan(
     profile: UserProfile,
 ): Promise<Omit<PrepPlan, "id" | "userId" | "version" | "createdAt">> {
@@ -32,70 +77,94 @@ export async function generatePrepPlan(
         "HTTP-Referer": process.env.BASE_URL || "http://localhost:3001",
         "X-Title": "PrepPilot AI Planner",
         },
+        // Retries are handled by the fallback loop below.
+        maxRetries: 0,
     });
 
     const prompt = buildPrompt(normalizedProfile);
+    const models = getModelsToTry();
+    const timeoutMs = getTimeoutMs("OPEN_ROUTER_TIMEOUT_MS", DEFAULT_REQUEST_TIMEOUT_MS);
+    const totalTimeoutMs = getTimeoutMs("OPEN_ROUTER_TOTAL_TIMEOUT_MS", DEFAULT_TOTAL_TIMEOUT_MS);
+    const deadline = Date.now() + totalTimeoutMs;
+    const failedModels: string[] = [];
 
-    try {
-        const completion = await openai.chat.completions.create({
-        // Override with OPEN_ROUTER_MODEL to switch models without a code change.
-        // The old free gpt-oss model is no longer offered for free by OpenRouter.
-        model: process.env.OPEN_ROUTER_MODEL || "nvidia/nemotron-3-ultra-550b-a55b:free",
+    for (let index = 0; index < models.length; index++) {
+        const model = models[index];
+        const remainingMs = deadline - Date.now();
 
-        messages: [
-            {
-            role: "system",
-            content:
-                "You are an expert placement preparation mentor and career coach. Respond ONLY with valid minified JSON. Do not include markdown, explanations, backticks, or extra text.",
-            },
-            {
-            role: "user",
-            content: prompt,
-            },
-        ],
-
-        temperature: 0.3,
-
-        response_format: {
-            type: "json_object",
-        },
-        });
-
-        const content = completion.choices[0].message.content;
-
-        if (!content) {
-        console.error(
-            "[AI] No content in response:",
-            JSON.stringify(completion, null, 2),
-        );
-
-        throw new Error("No content in AI response");
+        if (remainingMs <= 0) {
+            failedModels.push(
+                `time limit reached; not tried: ${models.slice(index).join(", ")}`,
+            );
+            break;
         }
 
-        let planData;
+        // Never give one model more time than is left in the overall limit.
+        const attemptTimeoutMs = Math.min(timeoutMs, remainingMs);
+        const startedAt = Date.now();
 
         try {
-            const cleanedContent = content
-                .replaceAll("\n", " ")
-                .replaceAll("\r", " ")
-                .replaceAll("\t", " ")
-                .trim();
+            const completion = await openai.chat.completions.create(
+                {
+                    model,
+                    messages: [
+                        {
+                            role: "system",
+                            content:
+                                "You are an expert placement preparation mentor and career coach. Respond ONLY with valid minified JSON. Do not include markdown, explanations, backticks, or extra text.",
+                        },
+                        {
+                            role: "user",
+                            content: prompt,
+                        },
+                    ],
+                    temperature: 0.3,
+                    response_format: {
+                        type: "json_object",
+                    },
+                },
+                { timeout: attemptTimeoutMs },
+            );
 
-            planData = JSON.parse(cleanedContent);
+            const content = completion.choices[0]?.message?.content;
 
+            if (!content) {
+                throw new Error("No content in AI response");
+            }
+
+            return parsePlan(content, normalizedProfile);
         } catch (error) {
-            console.error("[AI] Raw response:", content);
+            const reason = error instanceof Error ? error.message : String(error);
 
-            throw new Error("Invalid JSON returned from AI", {
-                cause: error,
-            });
+            failedModels.push(`${model}: ${reason}`);
+            console.error(
+                `[AI] Model ${model} failed after ${Date.now() - startedAt}ms: ${reason}`,
+            );
         }
-
-        return formatPlanResponse(planData, normalizedProfile);
-    } catch (error) {
-        console.error("[AI] Error generating prep plan:", error);
-        throw error;
     }
+
+    throw new Error(`All AI models failed. ${failedModels.join(" | ")}`);
+}
+
+/** Parse the model text into a plan and check it before it reaches the database. */
+function parsePlan(content: string, profile: UserProfile): PlanData {
+    let planData: unknown;
+
+    try {
+        const cleanedContent = content
+            .replaceAll("\n", " ")
+            .replaceAll("\r", " ")
+            .replaceAll("\t", " ")
+            .trim();
+
+        planData = JSON.parse(cleanedContent);
+    } catch (error) {
+        throw new Error("Invalid JSON returned from AI", {
+            cause: error,
+        });
+    }
+
+    return formatPlanResponse(planData, profile);
 }
 
 const DIFFICULTIES = new Set(["easy", "medium", "hard"]);
