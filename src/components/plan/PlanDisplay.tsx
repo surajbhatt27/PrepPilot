@@ -10,10 +10,10 @@ function TaskRow({
     index: number;
 }) {
     return (
-        <tr className="border-b border-border] last:border-0">
+        <tr className="border-b border-border last:border-0">
             <td className="py-3 pr-4">
                 <div className="flex items-start gap-3">
-                    <span className="text-xs text-muted] w-5">
+                    <span className="text-xs text-muted w-5">
                         {index + 1}.
                     </span>
 

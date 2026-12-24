@@ -1,40 +1,79 @@
-import type { UserProfile } from "../types";
+import type {
+    CurrentPlanResponse,
+    GeneratePlanResponse,
+    UserProfile,
+} from "../types";
+
 const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
-async function post(path:string, body:object) {
-    const res = await fetch(`${BASE_URL}/api${path}`, {
-        method: "POST",
-        headers: {"Content-type": "application/json"},
-        body: JSON.stringify(body),
-    });
+/** An error carrying the HTTP status, so callers can react to 401. */
+export class ApiError extends Error {
+    status: number;
 
-    if(!res.ok)
-        throw new Error(
-            (await res.json().catch(() => ({}))).error || "Request failed",
-    )
-
-    return res.json()
-}
-
-async function get(path: string) {
-    const res = await fetch(`${BASE_URL}/api${path}`);
-    if(!res.ok)
-        throw new Error(
-        (await res.json().catch(() => ({}))).error || "Request failed",
-    );
-    return res.json();
-}
-
-export const api={
-    saveProfile:(userId: string, profile: Omit<UserProfile, "userId" | "updatedAt">) => {
-        return post('/profile', {userId, ...profile})
-    },
-
-    generatePlan:(userId: string) => {
-        return  post('/roadmap/generate', {userId})
-    },
-
-    getCurrentPlan: (userId: string) => {
-        return get(`/roadmap/current?userId=${userId}`);
+    constructor(message: string, status: number) {
+        super(message);
+        this.name = 'ApiError';
+        this.status = status;
     }
 }
+
+/**
+ * The session token identifies the caller. The API verifies it against Neon
+ * Auth and derives the user id from it, so no user id is ever sent by the
+ * client - a client-supplied id would be meaningless and forgeable.
+ */
+function authHeaders(token: string): Record<string, string> {
+    return {
+        "Content-type": "application/json",
+        "Authorization": `Bearer ${token}`,
+    };
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<T> {
+    const res = await fetch(`${BASE_URL}/api${path}`, {
+        ...init,
+        credentials: 'include',
+    });
+
+    if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new ApiError(
+            (body as { error?: string }).error || "Request failed",
+            res.status,
+        );
+    }
+
+    return res.json() as Promise<T>;
+}
+
+function post<T>(path: string, body: object, token: string): Promise<T> {
+    return request<T>(path, {
+        method: "POST",
+        headers: authHeaders(token),
+        body: JSON.stringify(body),
+    });
+}
+
+function get<T>(path: string, token: string): Promise<T> {
+    return request<T>(path, {
+        method: "GET",
+        headers: authHeaders(token),
+    });
+}
+
+export const api = {
+    saveProfile: (
+        token: string,
+        profile: Omit<UserProfile, "userId" | "updatedAt">,
+    ) => {
+        return post<{ succeed: boolean }>('/profile', profile, token);
+    },
+
+    generatePlan: (token: string) => {
+        return post<GeneratePlanResponse>('/roadmap/generate', {}, token);
+    },
+
+    getCurrentPlan: (token: string) => {
+        return get<CurrentPlanResponse>('/roadmap/current', token);
+    },
+};

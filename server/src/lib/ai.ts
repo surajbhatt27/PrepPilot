@@ -1,12 +1,12 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import OpenAI from "openai";
 import dotenv from "dotenv";
-import { PrepPlan, UserProfile } from "../../types";
+import { PrepPlan, Task, UserProfile } from "../../types";
 
 dotenv.config();
 
 export async function generatePrepPlan(
-    profile: UserProfile | Record<string, any>,
+    profile: UserProfile,
 ): Promise<Omit<PrepPlan, "id" | "userId" | "version" | "createdAt">> {
 
     const normalizedProfile: UserProfile = {
@@ -38,7 +38,9 @@ export async function generatePrepPlan(
 
     try {
         const completion = await openai.chat.completions.create({
-        model: "openai/gpt-oss-120b:free",
+        // Override with OPEN_ROUTER_MODEL to switch models without a code change.
+        // The old free gpt-oss model is no longer offered for free by OpenRouter.
+        model: process.env.OPEN_ROUTER_MODEL || "nvidia/nemotron-3-ultra-550b-a55b:free",
 
         messages: [
             {
@@ -96,65 +98,167 @@ export async function generatePrepPlan(
     }
 }
 
+const DIFFICULTIES = new Set(["easy", "medium", "hard"]);
+
+function asString(value: unknown, fallback: string): string {
+    return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+function asOptionalString(value: unknown): string | undefined {
+    return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+type PlanData = Omit<PrepPlan, "id" | "userId" | "version" | "createdAt">;
+
 function formatPlanResponse(
     aiResponse: any,
     profile: UserProfile,
-    ): Omit<PrepPlan, "id" | "userId" | "version" | "createdAt"> {
-    const plan: Omit<
-        PrepPlan,
-        "id" | "userId" | "version" | "createdAt"
-    > = {
+    ): PlanData {
+    if (!aiResponse || typeof aiResponse !== "object" || Array.isArray(aiResponse)) {
+        throw new Error("AI response is not a JSON object");
+    }
+
+    if (!Array.isArray(aiResponse.weeklySchedule)) {
+        throw new Error("AI response is missing a weeklySchedule array");
+    }
+
+    const overview =
+        aiResponse.overview && typeof aiResponse.overview === "object" && !Array.isArray(aiResponse.overview)
+            ? aiResponse.overview
+            : {};
+
+    const plan: PlanData = {
         overview: {
-        targetRole:
-            aiResponse.overview?.targetRole ||
-            `Preparation for ${profile.targetRole}`,
+            targetRole: asString(
+                overview.targetRole,
+                `Preparation for ${profile.targetRole}`,
+            ),
 
-        studyFrequency:
-            aiResponse.overview?.studyFrequency ||
-            `${profile.studyDays} days per week`,
+            studyFrequency: asString(
+                overview.studyFrequency,
+                `${profile.studyDays} days per week`,
+            ),
 
-        learningStyle:
-            aiResponse.overview?.learningStyle ||
-            profile.learningStyle,
+            learningStyle: asString(overview.learningStyle, profile.learningStyle),
 
-        focusArea:
-            aiResponse.overview?.focusArea ||
-            profile.focusArea,
+            focusArea: asString(overview.focusArea, profile.focusArea),
 
-        notes:
-            aiResponse.overview?.notes ||
-            "Stay consistent and revise regularly.",
+            notes: asString(
+                overview.notes,
+                "Stay consistent and revise regularly.",
+            ),
         },
 
-        weeklySchedule: (aiResponse.weeklySchedule || []).map(
-        (day: any) => ({
-            day: day.day || "Day",
+        weeklySchedule: aiResponse.weeklySchedule.map((day: any, dayIndex: number) => {
+            if (!day || typeof day !== "object" || Array.isArray(day)) {
+                throw new Error(`AI plan day ${dayIndex + 1} is not an object`);
+            }
 
-            focus: day.focus || "Placement Preparation",
+            if (!Array.isArray(day.tasks)) {
+                throw new Error(`AI plan day ${dayIndex + 1} has no tasks array`);
+            }
 
-            tasks: (day.tasks || []).map((task: any) => ({
-            title: task.title || "Study Task",
+            return {
+                day: asString(day.day, `Day ${dayIndex + 1}`),
 
-            type: task.type || "DSA",
+                focus: asString(day.focus, "Placement Preparation"),
 
-            duration: task.duration || "1 hour",
+                tasks: day.tasks.map((task: any, taskIndex: number) => {
+                    if (!task || typeof task !== "object" || Array.isArray(task)) {
+                        throw new Error(
+                            `AI plan day ${dayIndex + 1} task ${taskIndex + 1} is not an object`,
+                        );
+                    }
 
-            difficulty:
-                task.difficulty || "medium",
+                    const difficulty =
+                        typeof task.difficulty === "string"
+                            ? task.difficulty.trim().toLowerCase()
+                            : "";
 
-            resource: task.resource,
+                    if (!DIFFICULTIES.has(difficulty)) {
+                        throw new Error(
+                            `AI plan day ${dayIndex + 1} task ${taskIndex + 1} has invalid difficulty`,
+                        );
+                    }
 
-            notes: task.notes,
-            })),
+                    return {
+                        title: asString(task.title, "Study Task"),
+
+                        type: asString(task.type, "DSA"),
+
+                        duration: asString(task.duration, "1 hour"),
+
+                        difficulty: difficulty as Task["difficulty"],
+
+                        resource: asOptionalString(task.resource),
+
+                        notes: asOptionalString(task.notes),
+                    };
+                }),
+            };
         }),
-        ),
 
-        strategy:
-        aiResponse.strategy ||
-        "Practice consistently, revise weak topics weekly, and track progress regularly.",
+        strategy: asString(
+            aiResponse.strategy,
+            "Practice consistently, revise weak topics weekly, and track progress regularly.",
+        ),
     };
 
+    validatePlan(plan);
+
     return plan;
+}
+
+/**
+ * Reject a plan that does not match the shape the app stores and displays.
+ * A bad plan must never reach the database.
+ */
+function validatePlan(plan: PlanData): void {
+    const overviewFields: (keyof PlanData["overview"])[] = [
+        "targetRole",
+        "studyFrequency",
+        "learningStyle",
+        "focusArea",
+        "notes",
+    ];
+
+    for (const field of overviewFields) {
+        if (typeof plan.overview[field] !== "string" || !plan.overview[field].trim()) {
+            throw new Error(`AI plan has invalid overview.${field}`);
+        }
+    }
+
+    if (plan.weeklySchedule.length === 0) {
+        throw new Error("AI plan has an empty weeklySchedule");
+    }
+
+    plan.weeklySchedule.forEach((day, dayIndex) => {
+        if (!day.day.trim() || !day.focus.trim()) {
+            throw new Error(`AI plan day ${dayIndex + 1} is missing a name or focus`);
+        }
+
+        if (day.tasks.length === 0) {
+            throw new Error(`AI plan day ${dayIndex + 1} has no tasks`);
+        }
+
+        day.tasks.forEach((task, taskIndex) => {
+            if (!task.title.trim() || !task.type.trim() || !task.duration.trim()) {
+                throw new Error(
+                    `AI plan day ${dayIndex + 1} task ${taskIndex + 1} is missing required fields`,
+                );
+            }
+
+            if (!DIFFICULTIES.has(task.difficulty)) {
+                throw new Error(
+                    `AI plan day ${dayIndex + 1} task ${taskIndex + 1} has invalid difficulty`,
+                );
+            }
+        });
+    });
+
+    if (!plan.strategy.trim()) {
+        throw new Error("AI plan is missing a strategy");
+    }
 }
 
 function buildPrompt(profile: UserProfile): string {
