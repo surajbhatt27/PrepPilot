@@ -61,6 +61,27 @@ function get<T>(path: string, token: string): Promise<T> {
     });
 }
 
+function put<T>(path: string, token: string): Promise<T> {
+    return request<T>(path, {
+        method: "PUT",
+        headers: authHeaders(token),
+    });
+}
+
+function del<T>(path: string, token: string): Promise<T> {
+    return request<T>(path, {
+        method: "DELETE",
+        headers: authHeaders(token),
+    });
+}
+
+interface TaskProgressResponse {
+    completed: boolean;
+    dayIndex: number;
+    taskIndex: number;
+    completedAt?: string;
+}
+
 export const api = {
     saveProfile: (
         token: string,
@@ -75,5 +96,17 @@ export const api = {
 
     getCurrentPlan: (token: string) => {
         return get<CurrentPlanResponse>('/roadmap/current', token);
+    },
+
+    setTaskCompleted: (
+        token: string,
+        dayIndex: number,
+        taskIndex: number,
+        completed: boolean,
+    ) => {
+        const path = `/roadmap/current/tasks/${dayIndex}/${taskIndex}`;
+        return completed
+            ? put<TaskProgressResponse>(path, token)
+            : del<TaskProgressResponse>(path, token);
     },
 };

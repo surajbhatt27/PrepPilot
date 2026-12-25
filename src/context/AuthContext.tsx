@@ -13,6 +13,7 @@ import {
 import type { PrepPlan, User, UserProfile } from "../types";
 import { authClient } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
+import { taskKey } from "../lib/progress";
 
 interface AuthContextType {
     user: User | null;
@@ -22,6 +23,12 @@ interface AuthContextType {
         profile: Omit<UserProfile, "userId" | "updatedAt">,
     ) => Promise<void>;
     generatePlan: () => Promise<void>;
+    completedTasks: Set<string>;
+    setTaskCompleted: (
+        dayIndex: number,
+        taskIndex: number,
+        completed: boolean,
+    ) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -33,6 +40,9 @@ export default function AuthProvider({
 }) {
     const [user, setUser] = useState<User | null>(null);
     const [roadmap, setRoadmap] = useState<PrepPlan | null>(null);
+    const [completedTasks, setCompletedTasks] = useState<Set<string>>(
+        () => new Set(),
+    );
     const [isLoading, setIsLoading] = useState(true);
 
     const refreshPromiseRef = useRef<Promise<void> | null>(null);
@@ -46,6 +56,7 @@ export default function AuthProvider({
         sessionTokenRef.current = null;
         setUser(null);
         setRoadmap(null);
+        setCompletedTasks(new Set());
     }, []);
 
     // The session token is a JWT that lives for about 15 minutes. Ask Neon
@@ -142,6 +153,13 @@ export default function AuthProvider({
                     version: roadmapData.version,
                     createdAt: roadmapData.createdAt,
                 });
+                setCompletedTasks(
+                    new Set(
+                        (roadmapData.completedTasks ?? []).map((task) =>
+                            taskKey(task.dayIndex, task.taskIndex),
+                        ),
+                    ),
+                );
             } catch (error) {
                 // A 401 has already cleared the session inside authorizedRequest.
                 if (error instanceof ApiError && error.status === 401) {
@@ -151,6 +169,7 @@ export default function AuthProvider({
                 // No plan yet - this is a new user who still needs onboarding.
                 if (error instanceof ApiError && error.status === 404) {
                     setRoadmap(null);
+                    setCompletedTasks(new Set());
                     return;
                 }
 
@@ -221,6 +240,38 @@ export default function AuthProvider({
         await refreshData();
     }
 
+    async function setTaskCompleted(
+        dayIndex: number,
+        taskIndex: number,
+        completed: boolean,
+    ) {
+        if (!sessionTokenRef.current) {
+            throw new Error("User must be authenticated to save progress");
+        }
+
+        const key = taskKey(dayIndex, taskIndex);
+        const apply = (done: boolean) => {
+            setCompletedTasks((prev) => {
+                const next = new Set(prev);
+                if (done) next.add(key);
+                else next.delete(key);
+                return next;
+            });
+        };
+
+        // Show the change at once, and undo it if the server rejects it.
+        apply(completed);
+
+        try {
+            await authorizedRequest((token) =>
+                api.setTaskCompleted(token, dayIndex, taskIndex, completed),
+            );
+        } catch (error) {
+            apply(!completed);
+            throw error;
+        }
+    }
+
     return (
         <AuthContext.Provider
         value={{
@@ -233,6 +284,10 @@ export default function AuthProvider({
             saveProfile,
 
             generatePlan,
+
+            completedTasks,
+
+            setTaskCompleted,
         }}
         >
         {children}

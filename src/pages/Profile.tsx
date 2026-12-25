@@ -12,14 +12,24 @@ import {
 import { Card } from "../components/ui/Card";
 import { PlanDisplay } from "../components/plan/PlanDisplay";
 import { Spinner } from "../components/ui/Spinner";
+import { countTasks, taskKey } from "../lib/progress";
+import { ApiError } from "../lib/api";
 import { useState } from "react";
 
 export default function Profile() {
-    const { user, isLoading, roadmap, generatePlan } = useAuth();
+    const {
+        user,
+        isLoading,
+        roadmap,
+        generatePlan,
+        completedTasks,
+        setTaskCompleted,
+    } = useAuth();
     const [isRegenerating, setIsRegenerating] = useState(false);
     const [regenerateError, setRegenerateError] = useState<string | null>(
         null,
     );
+    const [progressError, setProgressError] = useState<string | null>(null);
 
     // Wait for the session to resolve before deciding where to send the user.
     // Without this, a signed-in user refreshing /profile is redirected to
@@ -39,6 +49,35 @@ export default function Profile() {
 
     if (!roadmap) {
         return <Navigate to="/onboarding" replace />;
+    }
+
+    const totalTasks = countTasks(roadmap.weeklySchedule);
+    const doneTasks = roadmap.weeklySchedule.reduce(
+        (total, day, dayIndex) =>
+            total +
+            day.tasks.filter((_, taskIndex) =>
+                completedTasks.has(taskKey(dayIndex, taskIndex)),
+            ).length,
+        0,
+    );
+    const progressPercent =
+        totalTasks === 0 ? 0 : Math.round((doneTasks / totalTasks) * 100);
+
+    async function handleToggleTask(
+        dayIndex: number,
+        taskIndex: number,
+        completed: boolean,
+    ) {
+        setProgressError(null);
+        try {
+            await setTaskCompleted(dayIndex, taskIndex, completed);
+        } catch (error) {
+            setProgressError(
+                error instanceof ApiError
+                    ? error.message
+                    : "Could not save your progress. Check your connection and try again.",
+            );
+        }
     }
 
     function formatDate(dateString: string) {
@@ -97,6 +136,12 @@ export default function Profile() {
                     </div>
                 )}
 
+                {progressError && (
+                    <div className="mb-8 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
+                        {progressError}
+                    </div>
+                )}
+
                 <div className="grid md:grid-cols-4 gap-4 mb-8">
                     <Card variant="bordered" className="flex items-center gap-3">
                         <div className="w-10 h-10 flex items-center justify-center">
@@ -136,6 +181,28 @@ export default function Profile() {
                     </Card>
                 </div>
 
+                <Card variant="bordered" className="mb-8">
+                    <div className="flex items-center justify-between gap-4 mb-3">
+                        <h2 className="font-semibold text-lg">Your Progress</h2>
+                        <span className="text-sm text-muted">
+                            {doneTasks} of {totalTasks} tasks done ({progressPercent}%)
+                        </span>
+                    </div>
+                    <div
+                        className="h-2 w-full rounded-full bg-border overflow-hidden"
+                        role="progressbar"
+                        aria-label="Plan progress"
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={progressPercent}
+                    >
+                        <div
+                            className="h-full rounded-full bg-accent transition-all"
+                            style={{ width: `${progressPercent}%` }}
+                        />
+                    </div>
+                </Card>
+
                 {/* Plan notes */}
                 <Card variant="bordered" className="mb-8">
                     <h2 className="font-semibold text-lg mb-2">Roadmap Notes</h2>
@@ -146,7 +213,11 @@ export default function Profile() {
 
                 {/* Weekly Schedule */}
                 <h2 className="font-semibold text-xl mb-4">Weekly Schedule</h2>
-                <PlanDisplay weeklySchedule={roadmap.weeklySchedule} />
+                <PlanDisplay
+                    weeklySchedule={roadmap.weeklySchedule}
+                    completedTasks={completedTasks}
+                    onToggleTask={handleToggleTask}
+                />
 
                 <Card variant="bordered" className="mb-8">
                     <h2 className="font-semibold text-lg mb-2">Preparation Strategy</h2>

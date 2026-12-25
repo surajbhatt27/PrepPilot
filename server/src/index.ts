@@ -52,6 +52,9 @@ app.use(cookieParser());
 app.use(express.json({ limit: '100kb' }));
 
 //Api Routes
+app.get("/api/health", (_req: express.Request, res: express.Response) => {
+    res.json({ status: "ok" });
+});
 app.use("/api/profile", profileRouter)
 app.use("/api/roadmap", roadmapRouter)
 
