@@ -16,6 +16,55 @@ const generateLimiter = rateLimit({
     message: 'You have reached the plan generation limit for this hour. Please try again later.',
 });
 
+type PlanShape = { weeklySchedule?: { tasks?: unknown[] }[] };
+
+function parseIndex(value: string | string[] | undefined): number | null {
+    if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+    const index = Number(value);
+    return Number.isSafeInteger(index) ? index : null;
+}
+
+function countDayTasks(roadmapJson: unknown): number[] {
+    const schedule = (roadmapJson as PlanShape | null)?.weeklySchedule;
+    if (!Array.isArray(schedule)) return [];
+    return schedule.map((day) => (Array.isArray(day?.tasks) ? day.tasks.length : 0));
+}
+
+/** Check the task index against the signed-in user's current plan. */
+async function resolveCurrentTask(
+    req: Request,
+    res: Response,
+): Promise<{ planId: string; dayIndex: number; taskIndex: number } | null> {
+    const dayIndex = parseIndex(req.params.dayIndex);
+    const taskIndex = parseIndex(req.params.taskIndex);
+
+    if (dayIndex === null || taskIndex === null) {
+        res.status(400).json({ error: "Task index must be a whole number" });
+        return null;
+    }
+
+    const userId = getUserId(req);
+    const plan = await prisma.prep_plans.findFirst({
+        where: { user_id: userId },
+        orderBy: { version: 'desc' },
+        select: { id: true, roadmap_json: true },
+    });
+
+    if (!plan) {
+        res.status(404).json({ error: "no roadmap found" });
+        return null;
+    }
+
+    const tasksInDays = countDayTasks(plan.roadmap_json);
+
+    if (dayIndex >= tasksInDays.length || taskIndex >= tasksInDays[dayIndex]) {
+        res.status(400).json({ error: "Task not found in current plan" });
+        return null;
+    }
+
+    return { planId: plan.id, dayIndex, taskIndex };
+}
+
 roadmapRouter.post('/generate', requireAuth, generateLimiter, async (req: Request, res: Response) => {
     try {
         // The user id comes from the verified session, never from the body.
@@ -103,16 +152,83 @@ roadmapRouter.get("/current", requireAuth, async (req: Request, res: Response) =
             return res.status(404).json({error: "no roadmap found"});
         }
 
+        const completed = await prisma.task_progress.findMany({
+            where: { plan_id: roadmap.id },
+            orderBy: [{ day_index: 'asc' }, { task_index: 'asc' }],
+        });
+
         res.json({
             id: roadmap.id,
             userId: roadmap.user_id,
             roadmapJson: roadmap.roadmap_json,
             roadmapText: roadmap.roadmap_text,
             version: roadmap.version,
-            createdAt: roadmap.created_at
+            createdAt: roadmap.created_at,
+            completedTasks: completed.map((row) => ({
+                dayIndex: row.day_index,
+                taskIndex: row.task_index,
+                completedAt: row.completed_at,
+            })),
         })
     } catch (error) {
         console.log("Error fetching roadmap:", error);
         res.status(500).json({error: "Failed to fetch data"});
     }
 })
+
+roadmapRouter.put("/current/tasks/:dayIndex/:taskIndex", requireAuth, async (req: Request, res: Response) => {
+    try {
+        const target = await resolveCurrentTask(req, res);
+        if (!target) return;
+
+        const progress = await prisma.task_progress.upsert({
+            where: {
+                plan_id_day_index_task_index: {
+                    plan_id: target.planId,
+                    day_index: target.dayIndex,
+                    task_index: target.taskIndex,
+                },
+            },
+            update: {},
+            create: {
+                plan_id: target.planId,
+                day_index: target.dayIndex,
+                task_index: target.taskIndex,
+            },
+        });
+
+        res.json({
+            completed: true,
+            dayIndex: progress.day_index,
+            taskIndex: progress.task_index,
+            completedAt: progress.completed_at,
+        });
+    } catch (error) {
+        console.log("Error marking task complete:", error);
+        res.status(500).json({ error: "Failed to save progress" });
+    }
+});
+
+roadmapRouter.delete("/current/tasks/:dayIndex/:taskIndex", requireAuth, async (req: Request, res: Response) => {
+    try {
+        const target = await resolveCurrentTask(req, res);
+        if (!target) return;
+
+        await prisma.task_progress.deleteMany({
+            where: {
+                plan_id: target.planId,
+                day_index: target.dayIndex,
+                task_index: target.taskIndex,
+            },
+        });
+
+        res.json({
+            completed: false,
+            dayIndex: target.dayIndex,
+            taskIndex: target.taskIndex,
+        });
+    } catch (error) {
+        console.log("Error marking task incomplete:", error);
+        res.status(500).json({ error: "Failed to save progress" });
+    }
+});

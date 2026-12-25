@@ -78,6 +78,13 @@ export interface PrepPlan {
     createdAt: string;
 }
 
+/** One finished task, saved for a specific plan version. */
+export interface CompletedTask {
+    dayIndex: number;
+    taskIndex: number;
+    completedAt: string;
+}
+
 /** Shape returned by GET /api/roadmap/current. */
 export interface CurrentPlanResponse {
     id: string;
@@ -90,6 +97,7 @@ export interface CurrentPlanResponse {
     roadmapText: string;
     version: number;
     createdAt: string;
+    completedTasks: CompletedTask[];
 }
 
 /** Shape returned by POST /api/roadmap/generate. */
