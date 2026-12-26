@@ -17,9 +17,11 @@ _Add screenshots here before sharing the project. Save them in `docs/screenshots
 
 - **Sign up and sign in** with email or social login (Google, GitHub) through Neon Auth.
 - **Onboarding questionnaire**: target role, coding level, study days, hours per day, focus area, weak topics, learning style.
+- **Edit goals**: open **Edit goals** on your plan page to change your answers without doing onboarding again. The form opens with your saved answers. Your current plan stays the same until you regenerate it.
 - **AI study plan**: a weekly schedule with tasks, duration, difficulty, and resources, plus overview and strategy.
 - **Plan versions**: regenerate to get a new version. The latest version is shown first.
 - **Task progress**: tick tasks as you finish them. Each day and the whole plan show a progress bar. Progress is saved for each plan version, so a regenerated plan starts with a fresh checklist.
+- **Plan history**: open `/history` to see every saved plan version, newest first. The current version has a badge. Old versions open read-only, with the tasks you finished in that version, so you can compare two versions.
 - **Safe sessions**: the API verifies every session token on the server and never trusts a user id from the browser. The client gets a new token when the old one expires, so users stay signed in.
 - **Input checks**: profile fields are checked against allowed values and ranges before they are saved.
 - **AI output checks**: a plan must have the right shape before it is saved. A bad answer is rejected and the next model is tried.
@@ -43,7 +45,7 @@ _Add screenshots here before sharing the project. Save them in `docs/screenshots
 Browser (React app on Vercel)
   ├─ Neon Auth  → sign in, session token
   └─ API (Express on Render)  → verifies the session token
-        ├─ Neon Postgres  → user_profiles, prep_plans
+        ├─ Neon Postgres  → user_profiles, prep_plans, task_progress
         └─ OpenRouter     → AI plan generation (with fallback models)
 ```
 
@@ -52,10 +54,10 @@ Browser (React app on Vercel)
 ```
 .
 ├─ src/                  Frontend (React)
-│  ├─ pages/             Home, Auth, Onboarding, Profile, Account
-│  ├─ components/        UI, layout, plan display
+│  ├─ pages/             Home, Auth, Onboarding, Profile, History, Account
+│  ├─ components/        UI, layout, plan display, profile
 │  ├─ context/           AuthContext (session, profile, plan)
-│  ├─ lib/               API client, auth client
+│  ├─ lib/               API client, auth client, progress helpers
 │  └─ types/             Shared frontend types
 ├─ server/               Backend (Express)
 │  ├─ src/routes/        profile, roadmap
@@ -178,8 +180,11 @@ The browser gets this token from Neon Auth after sign in. The server checks the 
 | Method | Path | Auth | Body / query | Success | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `GET` | `/api/health` | No | None | `200 { "status": "ok" }` | For uptime checks and Render health checks |
+| `GET` | `/api/profile` | Yes | None | `200` with `targetRole`, `codingLevel`, `studyDays`, `hoursPerDay`, `focusArea`, `weakTopics`, `learningStyle`, `updatedAt` | The signed-in user's saved onboarding answers, used to prefill the edit form. `404` if the user has no profile yet |
 | `POST` | `/api/profile` | Yes | `targetRole`, `codingLevel`, `studyDays` (1–7), `hoursPerDay` (1–24), `focusArea`, `learningStyle`, `weakTopics` (optional) | `200 { "succeed": true }` | Saves or updates the signed-in user's onboarding answers. Bad values return `400` |
 | `GET` | `/api/roadmap/current` | Yes | None | `200` with `id`, `userId`, `roadmapJson`, `roadmapText`, `version`, `createdAt`, `completedTasks` | Latest plan by version, plus finished tasks as `[{ dayIndex, taskIndex, completedAt }]`. `404` if the user has no plan |
+| `GET` | `/api/roadmap/versions` | Yes | None | `200 { "versions": [{ "id", "version", "createdAt" }] }` | All saved plan versions of the signed-in user, newest first. The list is empty if the user has no plan |
+| `GET` | `/api/roadmap/versions/:version` | Yes | None | `200` with the same shape as `/api/roadmap/current` | One saved plan version with the tasks finished in it. `400` if `version` is not a positive whole number. `404` if the version does not exist or belongs to another user |
 | `POST` | `/api/roadmap/generate` | Yes | Empty body `{}` | `200` with `id`, `version`, `createdAt` | Needs a saved profile (`400` if missing). Generates a new plan version with AI. Limited to 20 calls per user per hour (`429` with `Retry-After`) |
 | `PUT` | `/api/roadmap/current/tasks/:dayIndex/:taskIndex` | Yes | None | `200 { "completed": true, "dayIndex", "taskIndex", "completedAt" }` | Marks a task in the latest plan as done. Indices start at 0. Safe to call twice. An index outside the plan returns `400` |
 | `DELETE` | `/api/roadmap/current/tasks/:dayIndex/:taskIndex` | Yes | None | `200 { "completed": false, "dayIndex", "taskIndex" }` | Marks a task in the latest plan as not done. Safe to call twice |
@@ -212,7 +217,7 @@ Create a Web Service from the repo with these settings:
 
 Add the backend environment variables listed above. Set `CORS_ORIGINS` to your Vercel URL.
 
-The `task_progress` table comes from migration `20261224070631_task_progress`. Run `npx prisma migrate deploy` against the production `DATABASE_URL` before deploying this version. Do the same after any later migration change.
+The `task_progress` table comes from migration `20261224070631_task_progress`. Run `npx prisma migrate deploy` against the production `DATABASE_URL` before deploying this version. Do the same after any later migration change. Plan history uses the existing `prep_plans` and `task_progress` tables, and goal editing uses the existing `user_profiles` table, so they need no new migration.
 
 ### Frontend on Vercel
 
@@ -222,7 +227,7 @@ The `task_progress` table comes from migration `20261224070631_task_progress`. R
 | Build command | `npm run build` |
 | Output directory | `dist` |
 
-Add `VITE_API_URL` and `VITE_NEON_AUTH_URL`. The included `vercel.json` rewrites all paths to `index.html`, so routes like `/profile` and `/onboarding` load directly.
+Add `VITE_API_URL` and `VITE_NEON_AUTH_URL`. The included `vercel.json` rewrites all paths to `index.html`, so routes like `/profile`, `/history`, and `/onboarding` load directly.
 
 ## Notes and limits
 

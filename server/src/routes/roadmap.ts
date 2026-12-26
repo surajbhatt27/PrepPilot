@@ -65,6 +65,37 @@ async function resolveCurrentTask(
     return { planId: plan.id, dayIndex, taskIndex };
 }
 
+type PlanRow = {
+    id: string;
+    user_id: string;
+    roadmap_json: unknown;
+    roadmap_text: string;
+    version: number;
+    created_at: Date;
+};
+
+/** Send one plan version with its finished tasks, in the shape the UI expects. */
+async function sendPlan(res: Response, plan: PlanRow) {
+    const completed = await prisma.task_progress.findMany({
+        where: { plan_id: plan.id },
+        orderBy: [{ day_index: 'asc' }, { task_index: 'asc' }],
+    });
+
+    res.json({
+        id: plan.id,
+        userId: plan.user_id,
+        roadmapJson: plan.roadmap_json,
+        roadmapText: plan.roadmap_text,
+        version: plan.version,
+        createdAt: plan.created_at,
+        completedTasks: completed.map((row) => ({
+            dayIndex: row.day_index,
+            taskIndex: row.task_index,
+            completedAt: row.completed_at,
+        })),
+    });
+}
+
 roadmapRouter.post('/generate', requireAuth, generateLimiter, async (req: Request, res: Response) => {
     try {
         // The user id comes from the verified session, never from the body.
@@ -152,29 +183,63 @@ roadmapRouter.get("/current", requireAuth, async (req: Request, res: Response) =
             return res.status(404).json({error: "no roadmap found"});
         }
 
-        const completed = await prisma.task_progress.findMany({
-            where: { plan_id: roadmap.id },
-            orderBy: [{ day_index: 'asc' }, { task_index: 'asc' }],
-        });
-
-        res.json({
-            id: roadmap.id,
-            userId: roadmap.user_id,
-            roadmapJson: roadmap.roadmap_json,
-            roadmapText: roadmap.roadmap_text,
-            version: roadmap.version,
-            createdAt: roadmap.created_at,
-            completedTasks: completed.map((row) => ({
-                dayIndex: row.day_index,
-                taskIndex: row.task_index,
-                completedAt: row.completed_at,
-            })),
-        })
+        await sendPlan(res, roadmap);
     } catch (error) {
         console.log("Error fetching roadmap:", error);
         res.status(500).json({error: "Failed to fetch data"});
     }
 })
+
+// List the signed-in user's saved plan versions, newest first.
+roadmapRouter.get("/versions", requireAuth, async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+
+        const versions = await prisma.prep_plans.findMany({
+            where: { user_id: userId },
+            orderBy: { version: 'desc' },
+            select: { id: true, version: true, created_at: true },
+        });
+
+        res.json({
+            versions: versions.map((plan) => ({
+                id: plan.id,
+                version: plan.version,
+                createdAt: plan.created_at,
+            })),
+        });
+    } catch (error) {
+        console.log("Error fetching plan versions:", error);
+        res.status(500).json({ error: "Failed to fetch plan history" });
+    }
+});
+
+// One saved plan version. The query is scoped to the signed-in user, so
+// another user's version answers 404.
+roadmapRouter.get("/versions/:version", requireAuth, async (req: Request, res: Response) => {
+    try {
+        const version = parseIndex(req.params.version);
+
+        if (version === null || version < 1) {
+            return res.status(400).json({ error: "Version must be a positive whole number" });
+        }
+
+        const userId = getUserId(req);
+
+        const plan = await prisma.prep_plans.findFirst({
+            where: { user_id: userId, version },
+        });
+
+        if (!plan) {
+            return res.status(404).json({ error: "Plan version not found" });
+        }
+
+        await sendPlan(res, plan);
+    } catch (error) {
+        console.log("Error fetching plan version:", error);
+        res.status(500).json({ error: "Failed to fetch plan version" });
+    }
+});
 
 roadmapRouter.put("/current/tasks/:dayIndex/:taskIndex", requireAuth, async (req: Request, res: Response) => {
     try {

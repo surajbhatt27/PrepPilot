@@ -1,6 +1,8 @@
 import type {
     CurrentPlanResponse,
     GeneratePlanResponse,
+    PlanVersionsResponse,
+    SavedProfile,
     UserProfile,
 } from "../types";
 
@@ -83,6 +85,10 @@ interface TaskProgressResponse {
 }
 
 export const api = {
+    getProfile: (token: string) => {
+        return get<SavedProfile>('/profile', token);
+    },
+
     saveProfile: (
         token: string,
         profile: Omit<UserProfile, "userId" | "updatedAt">,
@@ -96,6 +102,14 @@ export const api = {
 
     getCurrentPlan: (token: string) => {
         return get<CurrentPlanResponse>('/roadmap/current', token);
+    },
+
+    getPlanVersions: (token: string) => {
+        return get<PlanVersionsResponse>('/roadmap/versions', token);
+    },
+
+    getPlanVersion: (token: string, version: number) => {
+        return get<CurrentPlanResponse>(`/roadmap/versions/${version}`, token);
     },
 
     setTaskCompleted: (

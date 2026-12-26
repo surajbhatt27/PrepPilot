@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { getUserId, requireAuth } from '../lib/auth';
+import { toUserProfile } from '../lib/profile';
 
 export const profileRouter = Router();
 
@@ -27,6 +28,32 @@ const FOCUS_AREAS = new Set([
 ]);
 
 const LEARNING_STYLES = new Set(['balanced', 'hands_on', 'theory_first', 'practice_heavy']);
+
+// Return the signed-in user's saved onboarding answers, so forms can prefill.
+profileRouter.get('/', requireAuth, async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+
+        const profile = await prisma.user_profiles.findUnique({
+            where: { user_id: userId },
+        });
+
+        if (!profile) {
+            return res.status(404).json({ error: 'Profile not found' });
+        }
+
+        res.json({
+            ...toUserProfile(profile),
+            updatedAt: profile.updated_at,
+        });
+    } catch (error) {
+        console.error('Error fetching profile:', error);
+
+        return res.status(500).json({
+            error: 'Failed to fetch profile',
+        });
+    }
+});
 
 profileRouter.post('/', requireAuth, async (req: Request, res: Response) => {
     try {

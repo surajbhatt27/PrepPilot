@@ -45,6 +45,11 @@ export interface UserProfile {
     updatedAt: string;
 }
 
+/** Shape returned by GET /api/profile. */
+export type SavedProfile = Omit<UserProfile, "userId" | "weakTopics"> & {
+    weakTopics?: string | null;
+};
+
 export interface PlanOverview {
     targetRole: string;
     studyFrequency: string;
@@ -105,4 +110,16 @@ export interface GeneratePlanResponse {
     id: string;
     version: number;
     createdAt: string;
+}
+
+/** One saved plan version in the history list. */
+export interface PlanVersion {
+    id: string;
+    version: number;
+    createdAt: string;
+}
+
+/** Shape returned by GET /api/roadmap/versions. */
+export interface PlanVersionsResponse {
+    versions: PlanVersion[];
 }

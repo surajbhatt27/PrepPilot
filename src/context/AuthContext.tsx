@@ -10,7 +10,14 @@ import {
     type ReactNode,
 } from "react";
 
-import type { PrepPlan, User, UserProfile } from "../types";
+import type {
+    CurrentPlanResponse,
+    PlanVersion,
+    PrepPlan,
+    SavedProfile,
+    User,
+    UserProfile,
+} from "../types";
 import { authClient } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
 import { taskKey } from "../lib/progress";
@@ -29,6 +36,9 @@ interface AuthContextType {
         taskIndex: number,
         completed: boolean,
     ) => Promise<void>;
+    listPlanVersions: () => Promise<PlanVersion[]>;
+    getPlanVersion: (version: number) => Promise<CurrentPlanResponse>;
+    getProfile: () => Promise<SavedProfile>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -240,6 +250,26 @@ export default function AuthProvider({
         await refreshData();
     }
 
+    // These are stable (useCallback) so effects that call them do not
+    // re-run on every render.
+    const listPlanVersions = useCallback(async () => {
+        const data = await authorizedRequest((token) =>
+            api.getPlanVersions(token),
+        );
+        return data.versions;
+    }, [authorizedRequest]);
+
+    const getPlanVersion = useCallback(
+        (version: number) =>
+            authorizedRequest((token) => api.getPlanVersion(token, version)),
+        [authorizedRequest],
+    );
+
+    const getProfile = useCallback(
+        () => authorizedRequest((token) => api.getProfile(token)),
+        [authorizedRequest],
+    );
+
     async function setTaskCompleted(
         dayIndex: number,
         taskIndex: number,
@@ -288,6 +318,12 @@ export default function AuthProvider({
             completedTasks,
 
             setTaskCompleted,
+
+            listPlanVersions,
+
+            getPlanVersion,
+
+            getProfile,
         }}
         >
         {children}
