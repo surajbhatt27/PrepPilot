@@ -23,6 +23,12 @@ function Navbar() {
                                 </Button>
                             </Link>
 
+                            <Link to="/history">
+                                <Button variant="ghost" size="sm">
+                                    History
+                                </Button>
+                            </Link>
+
                             <UserButton size='icon'/>
                         </div>
                     ) : (

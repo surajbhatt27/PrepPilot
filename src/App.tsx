@@ -4,6 +4,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom"
 import Home from "./pages/Home"
 import Onboarding from "./pages/Onboarding"
 import Profile from "./pages/Profile"
+import History from "./pages/History"
 import Auth from "./pages/Auth"
 import Account from "./pages/Account"
 import Navbar from "./components/layout/Navbar"
@@ -25,6 +26,7 @@ function App() {
                 <Route index element={<Home/>}/>
                 <Route path="/onboarding" element={<Onboarding />}/>
                 <Route path="/profile" element={<Profile />}/>
+                <Route path="/history" element={<History />}/>
                 <Route path="/auth/:pathname" element={<Auth />}/>
                 <Route path="/auth/callback" element={<AuthCallback />} />
                 <Route path="/account/:pathname" element={<Account />}/>

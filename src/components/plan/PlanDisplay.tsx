@@ -10,6 +10,7 @@ interface TaskRowProps {
     taskIndex: number;
     completed: boolean;
     pending: boolean;
+    readOnly: boolean;
     onToggle: (dayIndex: number, taskIndex: number, completed: boolean) => void;
 }
 
@@ -19,6 +20,7 @@ function TaskRow({
     taskIndex,
     completed,
     pending,
+    readOnly,
     onToggle,
 }: TaskRowProps) {
     return (
@@ -27,16 +29,24 @@ function TaskRow({
                 <input
                     type="checkbox"
                     checked={completed}
-                    disabled={pending}
-                    onChange={(event) =>
-                        onToggle(dayIndex, taskIndex, event.target.checked)
-                    }
+                    disabled={pending || readOnly}
+                    onChange={(event) => {
+                        if (!readOnly) onToggle(dayIndex, taskIndex, event.target.checked);
+                    }}
                     aria-label={
-                        completed
+                        readOnly
+                            ? completed
+                                ? `"${task.title}" was done in this version`
+                                : `"${task.title}" was not done in this version`
+                            : completed
                             ? `Mark "${task.title}" as not done`
                             : `Mark "${task.title}" as done`
                     }
-                    className="mt-1 w-4 h-4 cursor-pointer disabled:cursor-wait accent-[var(--color-accent)]"
+                    className={`mt-1 w-4 h-4 accent-[var(--color-accent)] ${
+                        readOnly
+                            ? "cursor-default"
+                            : "cursor-pointer disabled:cursor-wait"
+                    }`}
                 />
             </td>
 
@@ -102,6 +112,7 @@ interface DayCardProps {
     dayIndex: number;
     completedTasks: Set<string>;
     pendingKeys: Set<string>;
+    readOnly: boolean;
     onToggle: (dayIndex: number, taskIndex: number, completed: boolean) => void;
 }
 
@@ -110,6 +121,7 @@ function DayCard({
     dayIndex,
     completedTasks,
     pendingKeys,
+    readOnly,
     onToggle,
 }: DayCardProps) {
     const totalTasks = schedule.tasks.length;
@@ -176,6 +188,7 @@ function DayCard({
                                 pending={pendingKeys.has(
                                     taskKey(dayIndex, taskIndex),
                                 )}
+                                readOnly={readOnly}
                                 onToggle={onToggle}
                             />
                         ))}
@@ -188,13 +201,15 @@ function DayCard({
 
 interface PlanDisplayProps {
     weeklySchedule: DaySchedule[];
-    completedTasks: Set<string>;
-    onToggleTask: (
+    completedTasks?: Set<string>;
+    onToggleTask?: (
         dayIndex: number,
         taskIndex: number,
         completed: boolean,
     ) => Promise<void>;
 }
+
+const noop = () => {};
 
 export function PlanDisplay({
     weeklySchedule,
@@ -205,11 +220,18 @@ export function PlanDisplay({
         () => new Set(),
     );
 
+    // Without a toggle handler the plan is read-only: checkboxes show the
+    // saved progress for that version and cannot be changed.
+    const readOnly = !onToggleTask;
+    const doneTasks = completedTasks ?? new Set<string>();
+
     async function handleToggle(
         dayIndex: number,
         taskIndex: number,
         completed: boolean,
     ) {
+        if (!onToggleTask) return;
+
         const key = taskKey(dayIndex, taskIndex);
         setPendingKeys((prev) => new Set(prev).add(key));
         try {
@@ -230,9 +252,10 @@ export function PlanDisplay({
                     key={dayIndex}
                     schedule={schedule}
                     dayIndex={dayIndex}
-                    completedTasks={completedTasks}
+                    completedTasks={doneTasks}
                     pendingKeys={pendingKeys}
-                    onToggle={handleToggle}
+                    readOnly={readOnly}
+                    onToggle={onToggleTask ? handleToggle : noop}
                 />
             ))}
         </div>

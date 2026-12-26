@@ -1,4 +1,4 @@
-import { Navigate } from "react-router-dom";
+import { Link, Navigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Button } from "../components/ui/Button";
 import {
@@ -8,12 +8,15 @@ import {
     Target,
     TrendingUp,
     Loader2,
+    History as HistoryIcon,
+    Pencil,
 } from "lucide-react";
 import { Card } from "../components/ui/Card";
 import { PlanDisplay } from "../components/plan/PlanDisplay";
 import { Spinner } from "../components/ui/Spinner";
 import { countTasks, taskKey } from "../lib/progress";
 import { ApiError } from "../lib/api";
+import { EditGoalsDialog } from "../components/profile/EditGoalsDialog";
 import { useState } from "react";
 
 export default function Profile() {
@@ -30,6 +33,8 @@ export default function Profile() {
         null,
     );
     const [progressError, setProgressError] = useState<string | null>(null);
+    const [showEditGoals, setShowEditGoals] = useState(false);
+    const [goalsSaved, setGoalsSaved] = useState(false);
 
     // Wait for the session to resolve before deciding where to send the user.
     // Without this, a signed-in user refreshing /profile is redirected to
@@ -96,39 +101,75 @@ export default function Profile() {
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
                     <div>
                         <h1 className="text-3xl font-bold mb-1">Your Preparation Plan</h1>
-                        <p className="text-muted">
-                            Version {roadmap.version} • Created {formatDate(roadmap.createdAt)}
+                        <p className="text-muted flex flex-wrap items-center gap-2">
+                            <span>
+                                Version {roadmap.version} • Created {formatDate(roadmap.createdAt)}
+                            </span>
+                            <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] font-medium text-accent">
+                                Current version
+                            </span>
                         </p>
                     </div>
 
-                    <Button
-                        variant="secondary"
-                        className="gap-2"
-                        onClick={async () => {
-                            setIsRegenerating(true);
-                            setRegenerateError(null);
-                            try {
-                                await generatePlan();
-                            } catch (error) {
-                                setRegenerateError(
-                                    error instanceof Error
-                                        ? error.message
-                                        : "Failed to regenerate your plan. Please try again.",
-                                );
-                            } finally {
-                                setIsRegenerating(false);
-                            }
-                        }}
-                        disabled={isRegenerating}
-                    >
-                        {isRegenerating ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                            <RefreshCcw className="w-4 h-4" />
-                        )}
-                        Regenerate Plan
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-3">
+                        <Button
+                            variant="secondary"
+                            className="gap-2"
+                            onClick={() => {
+                                setGoalsSaved(false);
+                                setShowEditGoals(true);
+                            }}
+                        >
+                            <Pencil className="w-4 h-4" />
+                            Edit goals
+                        </Button>
+
+                        <Link to="/history">
+                            <Button variant="secondary" className="gap-2">
+                                <HistoryIcon className="w-4 h-4" />
+                                Plan History
+                            </Button>
+                        </Link>
+
+                        <Button
+                            variant="secondary"
+                            className="gap-2"
+                            onClick={async () => {
+                                setIsRegenerating(true);
+                                setRegenerateError(null);
+                                try {
+                                    await generatePlan();
+                                    setGoalsSaved(false);
+                                } catch (error) {
+                                    setRegenerateError(
+                                        error instanceof Error
+                                            ? error.message
+                                            : "Failed to regenerate your plan. Please try again.",
+                                    );
+                                } finally {
+                                    setIsRegenerating(false);
+                                }
+                            }}
+                            disabled={isRegenerating}
+                        >
+                            {isRegenerating ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                                <RefreshCcw className="w-4 h-4" />
+                            )}
+                            Regenerate Plan
+                        </Button>
+                    </div>
                 </div>
+
+                {goalsSaved && (
+                    <div
+                        role="status"
+                        className="mb-8 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-accent"
+                    >
+                        Saved. Regenerate your plan to use the new goals.
+                    </div>
+                )}
 
                 {regenerateError && (
                     <div className="mb-8 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400">
@@ -226,6 +267,16 @@ export default function Profile() {
                     </p>
                 </Card>
             </div>
+
+            {showEditGoals && (
+                <EditGoalsDialog
+                    onClose={() => setShowEditGoals(false)}
+                    onSaved={() => {
+                        setShowEditGoals(false);
+                        setGoalsSaved(true);
+                    }}
+                />
+            )}
         </div>
     );
 }
