@@ -12,6 +12,7 @@ import {
 
 import type {
     CurrentPlanResponse,
+    GeneratePlanStatus,
     PlanVersion,
     PrepPlan,
     SavedProfile,
@@ -22,6 +23,15 @@ import { authClient } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
 import { taskKey } from "../lib/progress";
 
+/** How often the app asks the server for the generation step. */
+const GENERATION_POLL_MS = 3_000;
+
+/** The server gives up after 10 minutes; wait a little longer than that. */
+const GENERATION_MAX_WAIT_MS = 11 * 60 * 1000;
+
+/** Poll errors tolerated in a row before the wait is stopped. */
+const MAX_POLL_FAILURES = 3;
+
 interface AuthContextType {
     user: User | null;
     roadmap: PrepPlan | null;
@@ -29,7 +39,7 @@ interface AuthContextType {
     saveProfile: (
         profile: Omit<UserProfile, "userId" | "updatedAt">,
     ) => Promise<void>;
-    generatePlan: () => Promise<void>;
+    generatePlan: (onStep?: (step: string) => void) => Promise<void>;
     completedTasks: Set<string>;
     setTaskCompleted: (
         dayIndex: number,
@@ -238,16 +248,62 @@ export default function AuthProvider({
         await refreshData();
     }
 
-    async function generatePlan() {
+    // Start a background generation, then poll the status until it is done.
+    // onStep receives the current step text so the page can show it.
+    async function generatePlan(onStep?: (step: string) => void) {
         if (!sessionTokenRef.current) {
             throw new Error(
                 "User must be authenticated to generate roadmap",
             );
         }
 
-        await authorizedRequest((token) => api.generatePlan(token));
+        const started = await authorizedRequest((token) => api.generatePlan(token));
+        onStep?.(started.step);
 
-        await refreshData();
+        const deadline = Date.now() + GENERATION_MAX_WAIT_MS;
+        let pollFailures = 0;
+
+        while (Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, GENERATION_POLL_MS));
+
+            let update: GeneratePlanStatus;
+
+            try {
+                update = await authorizedRequest((token) =>
+                    api.getGenerateStatus(token),
+                );
+                pollFailures = 0;
+            } catch (error) {
+                // The job keeps running on the server, so a short network or
+                // server problem should not end the wait at once.
+                if (error instanceof ApiError && error.status === 401) throw error;
+
+                pollFailures += 1;
+                if (pollFailures >= MAX_POLL_FAILURES) throw error;
+                continue;
+            }
+
+            if (update.status === "pending") {
+                onStep?.(update.step);
+                continue;
+            }
+
+            if (update.status === "done") {
+                await refreshData();
+                return;
+            }
+
+            if (update.status === "failed") {
+                throw new Error(update.error);
+            }
+
+            // "idle": the server no longer has the job (for example, it restarted).
+            throw new Error(
+                "Plan generation stopped before it finished. Please try again.",
+            );
+        }
+
+        throw new Error("Plan generation is taking too long. Please try again.");
     }
 
     // These are stable (useCallback) so effects that call them do not

@@ -29,6 +29,7 @@ export default function Profile() {
         setTaskCompleted,
     } = useAuth();
     const [isRegenerating, setIsRegenerating] = useState(false);
+    const [regenerateStep, setRegenerateStep] = useState<string | null>(null);
     const [regenerateError, setRegenerateError] = useState<string | null>(
         null,
     );
@@ -136,9 +137,10 @@ export default function Profile() {
                             className="gap-2"
                             onClick={async () => {
                                 setIsRegenerating(true);
+                                setRegenerateStep(null);
                                 setRegenerateError(null);
                                 try {
-                                    await generatePlan();
+                                    await generatePlan(setRegenerateStep);
                                     setGoalsSaved(false);
                                 } catch (error) {
                                     setRegenerateError(
@@ -148,6 +150,7 @@ export default function Profile() {
                                     );
                                 } finally {
                                     setIsRegenerating(false);
+                                    setRegenerateStep(null);
                                 }
                             }}
                             disabled={isRegenerating}
@@ -161,6 +164,18 @@ export default function Profile() {
                         </Button>
                     </div>
                 </div>
+
+                {isRegenerating && (
+                    <div
+                        role="status"
+                        className="mb-8 flex items-center gap-3 rounded-xl border border-accent/30 bg-accent/10 px-4 py-3 text-sm text-accent"
+                    >
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                        <span>
+                            {regenerateStep ?? "Starting plan generation..."}
+                        </span>
+                    </div>
+                )}
 
                 {goalsSaved && (
                     <div
