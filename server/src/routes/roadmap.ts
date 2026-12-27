@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { prisma } from '../lib/prisma';
-import { generatePrepPlan } from "../lib/ai";
+import { getGenerationStatus, startGeneration } from "../lib/generation-jobs";
 import { toUserProfile } from "../lib/profile";
 import { getUserId, requireAuth } from "../lib/auth";
 import { rateLimit } from "../lib/rate-limit";
@@ -115,57 +115,26 @@ roadmapRouter.post('/generate', requireAuth, generateLimiter, async (req: Reques
         // sees the profile the user actually filled in.
         const profile = toUserProfile(profileRow);
 
-        let roadmapJson;
+        // Generation runs in the background. The request returns at once, and
+        // the app polls /generate/status for the current step and the result.
+        // This keeps the HTTP request short and lets the user close the tab.
+        const step = startGeneration(userId, profile);
 
-        try {
-            roadmapJson = await generatePrepPlan(profile);
-        } catch (error) {
-            console.error("AI generation failed:", error);
-            return res.status(500).json({
-                error: "Failed to generate Preparation plan. Please try again.",
-            });
-        }
-
-        const roadmapText = JSON.stringify(roadmapJson, null, 2);
-
-        // Pick the next version and insert in one transaction. The advisory
-        // lock serialises writes per user, so two parallel generate requests
-        // cannot both read the same latest version and store it twice.
-        const newPlan = await prisma.$transaction(async (tx) => {
-            // $executeRaw does not deserialize rows, so the void return type is fine.
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('prep_plans'), hashtext(${userId}))`;
-
-            const latestPlan = await tx.prep_plans.findFirst({
-                where: { user_id: userId },
-                orderBy: { version: 'desc' },
-                select: { version: true },
-            });
-
-            const nextVersion = latestPlan ? latestPlan.version + 1 : 1;
-
-            return tx.prep_plans.create({
-                data: {
-                    user_id: userId,
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    roadmap_json: roadmapJson as any,
-                    roadmap_text: roadmapText,
-                    version: nextVersion,
-                },
-            });
-        }, {
-            // The AI call can take minutes. Neon may be asleep when the write
-            // starts, so allow more than the default 2s to open the transaction.
-            maxWait: 15_000,
-        })
-
-        res.json({
-            id: newPlan.id,
-            version: newPlan.version,
-            createdAt: newPlan.created_at,
-        })
+        res.status(202).json({ status: "pending", step });
     } catch (error) {
-        console.error("Error generating roadmap: ", error);
-        res.status(500).json({error: "failed to generate plan"});
+        console.error("Error starting roadmap generation: ", error);
+        res.status(500).json({error: "Failed to start plan generation"});
+    }
+})
+
+// Check the background generation started by POST /generate.
+roadmapRouter.get("/generate/status", requireAuth, async (req: Request, res: Response) => {
+    try {
+        const userId = getUserId(req);
+        res.json(getGenerationStatus(userId));
+    } catch (error) {
+        console.log("Error reading generation status:", error);
+        res.status(500).json({ error: "Failed to read generation status" });
     }
 })
 

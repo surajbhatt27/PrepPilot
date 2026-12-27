@@ -107,10 +107,16 @@ export interface CurrentPlanResponse {
 
 /** Shape returned by POST /api/roadmap/generate. */
 export interface GeneratePlanResponse {
-    id: string;
-    version: number;
-    createdAt: string;
+    status: "pending";
+    step: string;
 }
+
+/** Shape returned by GET /api/roadmap/generate/status. */
+export type GeneratePlanStatus =
+    | { status: "idle" }
+    | { status: "pending"; step: string }
+    | { status: "done" }
+    | { status: "failed"; error: string };
 
 /** One saved plan version in the history list. */
 export interface PlanVersion {

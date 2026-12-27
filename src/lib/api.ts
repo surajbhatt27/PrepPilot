@@ -1,6 +1,7 @@
 import type {
     CurrentPlanResponse,
     GeneratePlanResponse,
+    GeneratePlanStatus,
     PlanVersionsResponse,
     SavedProfile,
     UserProfile,
@@ -98,6 +99,10 @@ export const api = {
 
     generatePlan: (token: string) => {
         return post<GeneratePlanResponse>('/roadmap/generate', {}, token);
+    },
+
+    getGenerateStatus: (token: string) => {
+        return get<GeneratePlanStatus>('/roadmap/generate/status', token);
     },
 
     getCurrentPlan: (token: string) => {

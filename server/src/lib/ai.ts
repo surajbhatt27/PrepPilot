@@ -27,6 +27,23 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 6 * 60 * 1000;
 /** Limit for all models together. Also caps a running model's time left. */
 const DEFAULT_TOTAL_TIMEOUT_MS = 10 * 60 * 1000;
 
+/** Wait before the one retry after a "too many requests" answer. */
+const RATE_LIMIT_RETRY_DELAY_MS = 3_000;
+
+function delay(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** True when the model refused the call because it is rate limited. */
+function isRateLimitError(error: unknown): boolean {
+    if ((error as { status?: unknown } | null)?.status === 429) {
+        return true;
+    }
+
+    const message = error instanceof Error ? error.message : String(error);
+    return /rate.?limit|too many requests|\b429\b/i.test(message);
+}
+
 function getModelsToTry(): string[] {
     const list = process.env.OPEN_ROUTER_MODELS?.split(",")
         .map((model) => model.trim())
@@ -52,7 +69,10 @@ function getTimeoutMs(envName: string, fallback: number): number {
 
 export async function generatePrepPlan(
     profile: UserProfile,
+    onStep?: (step: string) => void,
 ): Promise<Omit<PrepPlan, "id" | "userId" | "version" | "createdAt">> {
+
+    onStep?.("Reading your goals");
 
     const normalizedProfile: UserProfile = {
         targetRole: profile.targetRole || "sde_intern",
@@ -90,56 +110,86 @@ export async function generatePrepPlan(
 
     for (let index = 0; index < models.length; index++) {
         const model = models[index];
-        const remainingMs = deadline - Date.now();
 
-        if (remainingMs <= 0) {
+        // Two tries per model: the first call, plus one retry after a short
+        // wait when the model is rate limited.
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            const remainingMs = deadline - Date.now();
+
+            if (remainingMs <= 0) {
+                break;
+            }
+
+            // Never give one model more time than is left in the overall limit.
+            const attemptTimeoutMs = Math.min(timeoutMs, remainingMs);
+            const startedAt = Date.now();
+
+            onStep?.(
+                attempt === 1
+                    ? `Asking the AI model (option ${index + 1} of ${models.length})`
+                    : "The model is busy. Trying again in a few seconds",
+            );
+
+            try {
+                const completion = await openai.chat.completions.create(
+                    {
+                        model,
+                        messages: [
+                            {
+                                role: "system",
+                                content:
+                                    "You are an expert placement preparation mentor and career coach. Respond ONLY with valid minified JSON. Do not include markdown, explanations, backticks, or extra text.",
+                            },
+                            {
+                                role: "user",
+                                content: prompt,
+                            },
+                        ],
+                        temperature: 0.3,
+                        response_format: {
+                            type: "json_object",
+                        },
+                    },
+                    { timeout: attemptTimeoutMs },
+                );
+
+                const content = completion.choices[0]?.message?.content;
+
+                if (!content) {
+                    throw new Error("No content in AI response");
+                }
+
+                onStep?.("Checking the plan");
+                return parsePlan(content, normalizedProfile);
+            } catch (error) {
+                const reason = error instanceof Error ? error.message : String(error);
+                const elapsedMs = Date.now() - startedAt;
+
+                if (
+                    attempt === 1 &&
+                    isRateLimitError(error) &&
+                    deadline - Date.now() > RATE_LIMIT_RETRY_DELAY_MS
+                ) {
+                    console.error(
+                        `[AI] Model ${model} was rate limited after ${elapsedMs}ms. Retrying once.`,
+                    );
+                    await delay(RATE_LIMIT_RETRY_DELAY_MS);
+                    continue;
+                }
+
+                failedModels.push(`${model}: ${reason}`);
+                console.error(
+                    `[AI] Model ${model} failed after ${elapsedMs}ms: ${reason}`,
+                );
+                break;
+            }
+        }
+
+        if (deadline - Date.now() <= 0) {
             failedModels.push(
                 `time limit reached; not tried: ${models.slice(index).join(", ")}`,
             );
             break;
-        }
-
-        // Never give one model more time than is left in the overall limit.
-        const attemptTimeoutMs = Math.min(timeoutMs, remainingMs);
-        const startedAt = Date.now();
-
-        try {
-            const completion = await openai.chat.completions.create(
-                {
-                    model,
-                    messages: [
-                        {
-                            role: "system",
-                            content:
-                                "You are an expert placement preparation mentor and career coach. Respond ONLY with valid minified JSON. Do not include markdown, explanations, backticks, or extra text.",
-                        },
-                        {
-                            role: "user",
-                            content: prompt,
-                        },
-                    ],
-                    temperature: 0.3,
-                    response_format: {
-                        type: "json_object",
-                    },
-                },
-                { timeout: attemptTimeoutMs },
-            );
-
-            const content = completion.choices[0]?.message?.content;
-
-            if (!content) {
-                throw new Error("No content in AI response");
-            }
-
-            return parsePlan(content, normalizedProfile);
-        } catch (error) {
-            const reason = error instanceof Error ? error.message : String(error);
-
-            failedModels.push(`${model}: ${reason}`);
-            console.error(
-                `[AI] Model ${model} failed after ${Date.now() - startedAt}ms: ${reason}`,
-            );
         }
     }
 

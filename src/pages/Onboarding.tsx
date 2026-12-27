@@ -17,6 +17,7 @@ export default function Onboarding() {
     const {user, isLoading, saveProfile, generatePlan} = useAuth();
     const [formData, setFormData] = useState<GoalFormValues>(DEFAULT_GOAL_VALUES);
     const [isGenerating, setIsGenerating] = useState(false)
+    const [generatingStep, setGeneratingStep] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const navigate = useNavigate()
 
@@ -31,12 +32,14 @@ export default function Onboarding() {
             try {
                 await saveProfile(goalValuesToProfile(formData));
                 setIsGenerating(true)
-                await generatePlan()
+                setGeneratingStep(null)
+                await generatePlan(setGeneratingStep)
                 navigate("/profile")
             } catch (error) {
                 setError(error instanceof Error ? error.message: "Failed to save profile");
             } finally {
                 setIsGenerating(false)
+                setGeneratingStep(null)
             }
     }
 
@@ -80,7 +83,9 @@ export default function Onboarding() {
                         <Card className="text-center py-16" variant="bordered">
                             <Loader2 className="w-12 h-12 text-accent mx-auto mb-6 animate-spin"/>
                             <h1 className="text-2xl font-bold mb-2">Creating your roadmap</h1>
-                            <p className="text-muted">Our AI is building your personalized preparation roadmap</p>
+                            <p className="text-muted" role="status">
+                                {generatingStep ?? "Our AI is building your personalized preparation roadmap"}
+                            </p>
                         </Card>
                     )}
 

@@ -25,7 +25,8 @@ _Add screenshots here before sharing the project. Save them in `docs/screenshots
 - **Safe sessions**: the API verifies every session token on the server and never trusts a user id from the browser. The client gets a new token when the old one expires, so users stay signed in.
 - **Input checks**: profile fields are checked against allowed values and ranges before they are saved.
 - **AI output checks**: a plan must have the right shape before it is saved. A bad answer is rejected and the next model is tried.
-- **Model fallback and time limits**: if a free AI model fails, times out, or returns bad data, the next model is tried. Per-model and overall limits stop the request from hanging.
+- **Model fallback and time limits**: if a free AI model fails, times out, or returns bad data, the next model is tried. A busy model (HTTP 429) gets one more try after a short wait. Per-model and overall limits stop the job from hanging.
+- **Background generation**: regenerate starts the plan in the background. The page checks the status every 3 seconds and shows the current step, for example "Asking the AI model (option 1 of 4)". You can close the tab; the plan is saved when it is ready.
 - **Rate limit**: each user can generate up to 20 plans per hour.
 - **Safe versioning**: a database lock stops two parallel requests from saving the same plan version.
 
@@ -46,7 +47,7 @@ Browser (React app on Vercel)
   ├─ Neon Auth  → sign in, session token
   └─ API (Express on Render)  → verifies the session token
         ├─ Neon Postgres  → user_profiles, prep_plans, task_progress
-        └─ OpenRouter     → AI plan generation (with fallback models)
+        └─ OpenRouter     → AI plan generation (background job with fallback models)
 ```
 
 ## Project structure
@@ -61,7 +62,7 @@ Browser (React app on Vercel)
 │  └─ types/             Shared frontend types
 ├─ server/               Backend (Express)
 │  ├─ src/routes/        profile, roadmap
-│  ├─ src/lib/           auth, ai, prisma, profile, rate limit
+│  ├─ src/lib/           auth, ai, generation jobs, prisma, profile, rate limit
 │  ├─ prisma/            Schema and migrations
 │  └─ types/             Backend types
 └─ vercel.json           SPA rewrite for Vercel
@@ -185,7 +186,8 @@ The browser gets this token from Neon Auth after sign in. The server checks the 
 | `GET` | `/api/roadmap/current` | Yes | None | `200` with `id`, `userId`, `roadmapJson`, `roadmapText`, `version`, `createdAt`, `completedTasks` | Latest plan by version, plus finished tasks as `[{ dayIndex, taskIndex, completedAt }]`. `404` if the user has no plan |
 | `GET` | `/api/roadmap/versions` | Yes | None | `200 { "versions": [{ "id", "version", "createdAt" }] }` | All saved plan versions of the signed-in user, newest first. The list is empty if the user has no plan |
 | `GET` | `/api/roadmap/versions/:version` | Yes | None | `200` with the same shape as `/api/roadmap/current` | One saved plan version with the tasks finished in it. `400` if `version` is not a positive whole number. `404` if the version does not exist or belongs to another user |
-| `POST` | `/api/roadmap/generate` | Yes | Empty body `{}` | `200` with `id`, `version`, `createdAt` | Needs a saved profile (`400` if missing). Generates a new plan version with AI. Limited to 20 calls per user per hour (`429` with `Retry-After`) |
+| `POST` | `/api/roadmap/generate` | Yes | Empty body `{}` | `202 { "status": "pending", "step": "..." }` | Needs a saved profile (`400` if missing). Starts a new plan version in the background. If a generation for the user is already running, returns that job. Limited to 20 calls per user per hour (`429` with `Retry-After`) |
+| `GET` | `/api/roadmap/generate/status` | Yes | None | `200 { "status": "pending", "step" }`, `{ "status": "done" }`, `{ "status": "failed", "error" }`, or `{ "status": "idle" }` | Step text and state of the background generation. The app polls this route every 3 seconds, then loads the current plan when the state is `done`. Finished jobs are kept for 15 minutes |
 | `PUT` | `/api/roadmap/current/tasks/:dayIndex/:taskIndex` | Yes | None | `200 { "completed": true, "dayIndex", "taskIndex", "completedAt" }` | Marks a task in the latest plan as done. Indices start at 0. Safe to call twice. An index outside the plan returns `400` |
 | `DELETE` | `/api/roadmap/current/tasks/:dayIndex/:taskIndex` | Yes | None | `200 { "completed": false, "dayIndex", "taskIndex" }` | Marks a task in the latest plan as not done. Safe to call twice |
 
@@ -195,6 +197,7 @@ Common status codes:
 
 | Code | Meaning |
 | --- | --- |
+| `202` | Plan generation started in the background |
 | `400` | Missing or invalid input, or no profile yet |
 | `401` | No token, or the token is invalid or expired |
 | `404` | Not found, or no plan yet |
@@ -217,7 +220,7 @@ Create a Web Service from the repo with these settings:
 
 Add the backend environment variables listed above. Set `CORS_ORIGINS` to your Vercel URL.
 
-The `task_progress` table comes from migration `20261224070631_task_progress`. Run `npx prisma migrate deploy` against the production `DATABASE_URL` before deploying this version. Do the same after any later migration change. Plan history uses the existing `prep_plans` and `task_progress` tables, and goal editing uses the existing `user_profiles` table, so they need no new migration.
+The `task_progress` table comes from migration `20261224070631_task_progress`. Run `npx prisma migrate deploy` against the production `DATABASE_URL` before deploying this version. Do the same after any later migration change. Plan history uses the existing `prep_plans` and `task_progress` tables, goal editing uses the existing `user_profiles` table, and background generation jobs live in server memory, so they need no new migration.
 
 ### Frontend on Vercel
 
@@ -232,5 +235,5 @@ Add `VITE_API_URL` and `VITE_NEON_AUTH_URL`. The included `vercel.json` rewrites
 ## Notes and limits
 
 - Free OpenRouter models are slow and often unavailable. A plan can take about 5 minutes on a free model, and the server tries fallback models up to the overall time limit (10 minutes by default).
-- The generation rate limit is kept in memory per server process. It resets on restart and does not apply across several server instances.
-- For long wait times on serverless hosts, use a host with a long request timeout (like Render) or move generation to a background job in a later phase.
+- The generation rate limit and the background generation jobs are kept in memory per server process. A restart clears the rate limit and stops any pending job (no plan is saved for it). They do not apply across several server instances.
+- Plan generation runs as a background job, so HTTP requests return at once and do not hit host request timeouts. If the host stops the server process while a job is pending, the job stops and the plan is not saved.
