@@ -1,5 +1,5 @@
 import { prisma } from "./prisma";
-import { generatePrepPlan } from "./ai";
+import { generatePrepPlan, type PlanData } from "./ai";
 import type { UserProfile } from "../../types";
 
 type GenerationStatus =
@@ -75,6 +75,44 @@ export function startGeneration(userId: string, profile: UserProfile): string {
     return job.step;
 }
 
+/**
+ * Pick the next version and insert the plan in one transaction. The advisory
+ * lock serialises writes per user, so two parallel saves cannot both read the
+ * same latest version and store it twice.
+ */
+export async function savePlanVersion(userId: string, roadmapJson: PlanData): Promise<void> {
+    const roadmapText = JSON.stringify(roadmapJson, null, 2);
+
+    await prisma.$transaction(async (tx) => {
+        // $executeRaw does not deserialize rows, so the void return type is fine.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('prep_plans'), hashtext(${userId}))`;
+
+        const latestPlan = await tx.prep_plans.findFirst({
+            where: { user_id: userId },
+            orderBy: { version: "desc" },
+            select: { version: true },
+        });
+
+        const nextVersion = latestPlan ? latestPlan.version + 1 : 1;
+
+        await tx.prep_plans.create({
+            data: {
+                user_id: userId,
+                // eslint-disable-next-line @typescript-eslint/no-explicit-any
+                roadmap_json: roadmapJson as any,
+                roadmap_text: roadmapText,
+                version: nextVersion,
+            },
+        });
+    }, {
+        // Neon may be asleep when the write starts, so allow more than
+        // the default 2s to open the transaction, and more than the
+        // default 5s to finish it.
+        maxWait: 15_000,
+        timeout: 20_000,
+    });
+}
+
 async function runGeneration(
     userId: string,
     profile: UserProfile,
@@ -86,40 +124,7 @@ async function runGeneration(
         });
 
         job.step = "Saving your plan";
-
-        const roadmapText = JSON.stringify(roadmapJson, null, 2);
-
-        // Pick the next version and insert in one transaction. The advisory
-        // lock serialises writes per user, so two parallel generate requests
-        // cannot both read the same latest version and store it twice.
-        await prisma.$transaction(async (tx) => {
-            // $executeRaw does not deserialize rows, so the void return type is fine.
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('prep_plans'), hashtext(${userId}))`;
-
-            const latestPlan = await tx.prep_plans.findFirst({
-                where: { user_id: userId },
-                orderBy: { version: "desc" },
-                select: { version: true },
-            });
-
-            const nextVersion = latestPlan ? latestPlan.version + 1 : 1;
-
-            return tx.prep_plans.create({
-                data: {
-                    user_id: userId,
-                    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-                    roadmap_json: roadmapJson as any,
-                    roadmap_text: roadmapText,
-                    version: nextVersion,
-                },
-            });
-        }, {
-            // Neon may be asleep when the write starts, so allow more than
-            // the default 2s to open the transaction, and more than the
-            // default 5s to finish it.
-            maxWait: 15_000,
-            timeout: 20_000,
-        });
+        await savePlanVersion(userId, roadmapJson);
 
         job.status = "done";
         job.finishedAt = Date.now();

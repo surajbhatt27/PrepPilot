@@ -63,8 +63,10 @@ Browser (React app on Vercel)
 ├─ server/               Backend (Express)
 │  ├─ src/routes/        profile, roadmap
 │  ├─ src/lib/           auth, ai, generation jobs, prisma, profile, rate limit
+│  ├─ tests/             Vitest unit tests and API tests
 │  ├─ prisma/            Schema and migrations
 │  └─ types/             Backend types
+├─ .github/workflows/    Checks that run on every push
 └─ vercel.json           SPA rewrite for Vercel
 ```
 
@@ -135,10 +137,41 @@ Open `http://localhost:5173`, sign up, and complete onboarding.
 ### Useful checks
 
 ```bash
-npm run lint          # frontend lint
-npm run build         # frontend type check and build
-cd server && npm run build   # generate Prisma client and compile backend
+npm run lint                      # frontend lint
+npm run build                     # frontend type check and build
+cd server && npm run typecheck    # backend type check
+cd server && npm run build        # generate Prisma client and compile backend
+cd server && npm test             # backend unit tests, plus API tests when TEST_DATABASE_URL is set
 ```
+
+### Tests
+
+Server tests use Vitest. The unit tests (AI plan checks, session checks, rate limit) need no network and no database:
+
+```bash
+cd server
+npm test
+```
+
+API tests save profiles and plans in a separate PostgreSQL database. They are skipped when `TEST_DATABASE_URL` is not set. To run them locally, create an empty test database and apply the migrations:
+
+```bash
+cd server
+DATABASE_URL=postgresql://<user>:<password>@<host>/preppilot_test npx prisma migrate deploy
+TEST_DATABASE_URL=postgresql://<user>:<password>@<host>/preppilot_test npm test
+```
+
+Never point `TEST_DATABASE_URL` at your real database. The API tests delete the rows they create, but a separate database keeps real data safe.
+
+### Checks that run on every push
+
+`.github/workflows/checks.yml` runs on every push:
+
+- frontend lint and build
+- backend type check
+- backend tests against a temporary PostgreSQL service
+
+If any step fails, the check on GitHub fails and blocks the pull request.
 
 ## Environment variables
 
