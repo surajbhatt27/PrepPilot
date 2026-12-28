@@ -197,7 +197,7 @@ export async function generatePrepPlan(
 }
 
 /** Parse the model text into a plan and check it before it reaches the database. */
-function parsePlan(content: string, profile: UserProfile): PlanData {
+export function parsePlan(content: string, profile: UserProfile): PlanData {
     let planData: unknown;
 
     try {
@@ -227,7 +227,7 @@ function asOptionalString(value: unknown): string | undefined {
     return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-type PlanData = Omit<PrepPlan, "id" | "userId" | "version" | "createdAt">;
+export type PlanData = Omit<PrepPlan, "id" | "userId" | "version" | "createdAt">;
 
 function formatPlanResponse(
     aiResponse: any,
@@ -332,7 +332,7 @@ function formatPlanResponse(
  * Reject a plan that does not match the shape the app stores and displays.
  * A bad plan must never reach the database.
  */
-function validatePlan(plan: PlanData): void {
+export function validatePlan(plan: PlanData): void {
     const overviewFields: (keyof PlanData["overview"])[] = [
         "targetRole",
         "studyFrequency",
