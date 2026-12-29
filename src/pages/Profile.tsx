@@ -101,7 +101,7 @@ export default function Profile() {
             <div className="max-w-4xl mx-auto">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
                     <div>
-                        <h1 className="text-3xl font-bold mb-1">Your Preparation Plan</h1>
+                        <h1 className="text-2xl sm:text-3xl font-bold mb-1">Your Preparation Plan</h1>
                         <p className="text-muted flex flex-wrap items-center gap-2">
                             <span>
                                 Version {roadmap.version} • Created {formatDate(roadmap.createdAt)}
@@ -238,7 +238,7 @@ export default function Profile() {
                 </div>
 
                 <Card variant="bordered" className="mb-8">
-                    <div className="flex items-center justify-between gap-4 mb-3">
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-3">
                         <h2 className="font-semibold text-lg">Your Progress</h2>
                         <span className="text-sm text-muted">
                             {doneTasks} of {totalTasks} tasks done ({progressPercent}%)

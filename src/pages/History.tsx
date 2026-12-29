@@ -87,7 +87,7 @@ function VersionPlan({
             </p>
 
             <Card variant="bordered" className="mb-6">
-                <div className="flex items-center justify-between gap-4 mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-3">
                     <h3 className="font-semibold text-lg">
                         Progress in this version
                     </h3>
@@ -265,7 +265,7 @@ export default function History() {
             <div className="max-w-5xl mx-auto">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
                     <div>
-                        <h1 className="text-3xl font-bold mb-1">Plan History</h1>
+                        <h1 className="text-2xl sm:text-3xl font-bold mb-1">Plan History</h1>
                         <p className="text-muted">
                             Open an old version to compare it with your current
                             plan. Old versions are read-only.

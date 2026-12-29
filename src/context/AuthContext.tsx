@@ -49,6 +49,8 @@ interface AuthContextType {
     listPlanVersions: () => Promise<PlanVersion[]>;
     getPlanVersion: (version: number) => Promise<CurrentPlanResponse>;
     getProfile: () => Promise<SavedProfile>;
+    dataError: string | null;
+    clearDataError: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -64,6 +66,7 @@ export default function AuthProvider({
         () => new Set(),
     );
     const [isLoading, setIsLoading] = useState(true);
+    const [dataError, setDataError] = useState<string | null>(null);
 
     const refreshPromiseRef = useRef<Promise<void> | null>(null);
 
@@ -180,6 +183,7 @@ export default function AuthProvider({
                         ),
                     ),
                 );
+                setDataError(null);
             } catch (error) {
                 // A 401 has already cleared the session inside authorizedRequest.
                 if (error instanceof ApiError && error.status === 401) {
@@ -190,12 +194,17 @@ export default function AuthProvider({
                 if (error instanceof ApiError && error.status === 404) {
                     setRoadmap(null);
                     setCompletedTasks(new Set());
+                    setDataError(null);
                     return;
                 }
 
                 // Anything else (for example the auth service being briefly
-                // unavailable) should not wipe a roadmap that is already on screen.
+                // unavailable) should not wipe a roadmap that is already on
+                // screen, but the user still needs to see that it failed.
                 console.error("Error refreshing data:", error);
+                setDataError(
+                    "Could not load your plan data. Check your connection and try again.",
+                );
             }
         })();
 
@@ -226,6 +235,9 @@ export default function AuthProvider({
             } catch (err) {
                 clearSession();
                 console.error(err);
+                setDataError(
+                    "Could not check your sign-in. Check your connection and try again.",
+                );
             } finally {
                 setIsLoading(false);
             }
@@ -326,6 +338,8 @@ export default function AuthProvider({
         [authorizedRequest],
     );
 
+    const clearDataError = useCallback(() => setDataError(null), []);
+
     async function setTaskCompleted(
         dayIndex: number,
         taskIndex: number,
@@ -380,6 +394,11 @@ export default function AuthProvider({
             getPlanVersion,
 
             getProfile,
+
+            dataError,
+
+            clearDataError,
+
         }}
         >
         {children}

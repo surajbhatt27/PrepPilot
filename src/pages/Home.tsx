@@ -58,7 +58,7 @@ export default function Home() {
                         <span className="text-sm text-accent font-medium">Stop guessing. Start preparing.</span>
                     </div>
 
-                    <h1 className="text-5xl md:text-7xl font-bold mb-6 bg-linear-to-r from-foreground to-foreground/70 bg-clip-text text-transparent">
+                    <h1 className="text-4xl sm:text-5xl md:text-7xl font-bold mb-6 bg-linear-to-r from-foreground to-foreground/70 bg-clip-text text-transparent">
                         Your roadmap to
                         <br />
                         that dream offer
