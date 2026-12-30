@@ -7,11 +7,15 @@ PrepPilot builds a personal study plan for placement preparation. Tell it your g
 
 ## Screenshots
 
-_Add screenshots here before sharing the project. Save them in `docs/screenshots/` and replace the placeholders._
+These screenshots use demo data.
 
-| Landing page | Onboarding | Plan | Regenerate |
-| --- | --- | --- | --- |
-| _Add screenshot_ | _Add screenshot_ | _Add screenshot_ | _Add screenshot_ |
+| Landing page | Onboarding |
+| --- | --- |
+| ![Landing page](docs/screenshots/landing.png) | ![Onboarding questionnaire](docs/screenshots/onboarding.png) |
+
+| Plan with progress | Plan history |
+| --- | --- |
+| ![Plan page with task progress](docs/screenshots/plan.png) | ![Plan history page](docs/screenshots/history.png) |
 
 ## Features
 
